@@ -4,7 +4,7 @@ import {
 } from "recharts";
 import {
   TrendingUp, Shield, Target, Settings2, Plus, Trash2, Wallet, X, RotateCcw, AlertTriangle, Sparkles,
-  LogOut, UserCircle2, Lock, RefreshCw,
+  LogOut, UserCircle2, Lock, RefreshCw, Users, KeyRound
 } from "lucide-react";
 import { supabase } from "./lib/supabase";
 
@@ -250,6 +250,56 @@ function LoginScreen() {
 }
 
 /* ---------------------------------------------------------------
+   FIRST LOGIN SCREEN
+--------------------------------------------------------------- */
+function FirstLoginScreen({ session, profile, onSuccess }) {
+  const [senha, setSenha] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  async function submit(e) {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    if (senha.length < 6) {
+      setError("A senha deve ter no mínimo 6 caracteres.");
+      setLoading(false);
+      return;
+    }
+    const { error: updateErr } = await supabase.auth.updateUser({ password: senha });
+    if (updateErr) {
+      setError("Erro ao atualizar senha. Verifique a conexão.");
+      setLoading(false);
+      return;
+    }
+    await supabase.from('profiles').update({ first_login: false }).eq('id', session.user.id);
+    onSuccess();
+  }
+
+  return (
+    <div style={{ minHeight: "100vh", background: C.void, color: C.text, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div style={{ width: "100%", maxWidth: 380, ...panelStyle }}>
+        <div style={{ textAlign: "center", marginBottom: 20 }}>
+          <KeyRound size={32} color={C.green} style={{ marginBottom: 12 }} />
+          <h2 style={{ fontSize: 18, fontWeight: 600 }}>Troca de Senha Obrigatória</h2>
+          <p style={{ fontSize: 12, color: C.muted, marginTop: 6 }}>Este é o seu primeiro acesso. Por segurança, crie uma nova senha definitiva.</p>
+        </div>
+        <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <label style={labelStyle}>
+            Nova Senha
+            <input type="password" placeholder="••••••••" value={senha} onChange={e => setSenha(e.target.value)} style={inputStyle} required />
+          </label>
+          {error && <div style={{ fontSize: 12, color: C.red }}>{error}</div>}
+          <button type="submit" style={{ ...btnPrimary, opacity: loading ? 0.7 : 1 }} disabled={loading}>
+            {loading ? "Salvando..." : "Salvar e Entrar"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------
    APP MAIN
 --------------------------------------------------------------- */
 export default function App() {
@@ -262,6 +312,7 @@ export default function App() {
   const [entries, setEntries] = useState([]);
   
   const [showConfig, setShowConfig] = useState(false);
+  const [showUsersModal, setShowUsersModal] = useState(false);
   const [configDraft, setConfigDraft] = useState({ capitalInicial: "1000", metaPercent: "10" });
   const [formDate, setFormDate] = useState(todayISO());
   const [formResultado, setFormResultado] = useState("");
@@ -464,6 +515,10 @@ export default function App() {
     return <LoginScreen />;
   }
 
+  if (profile?.first_login) {
+    return <FirstLoginScreen session={session} profile={profile} onSuccess={() => fetchData(false)} />;
+  }
+
   return (
     <div style={{ minHeight: "100vh", background: C.void, color: C.text, fontFamily: "'Inter', sans-serif", padding: "24px 16px 60px" }}>
       <div style={{ maxWidth: 980, margin: "0 auto" }}>
@@ -484,6 +539,7 @@ export default function App() {
             </div>
             {isAdmin && (
               <>
+                <button onClick={() => setShowUsersModal(true)} style={btnGhost}><Users size={14} /> Usuários</button>
                 <button onClick={() => setShowConfig(true)} style={btnGhost}><Settings2 size={14} /> Configurar</button>
                 <button onClick={() => setConfirmReset(true)} style={btnGhost}><RotateCcw size={14} /> Reiniciar</button>
               </>
@@ -628,6 +684,8 @@ export default function App() {
         </Modal>
       )}
 
+      {showUsersModal && <UsersModal onClose={() => setShowUsersModal(false)} />}
+
       {confirmReset && (
         <Modal onClose={() => setConfirmReset(false)} title="Reiniciar Painel">
           <div style={{ display: "flex", gap: 10, alignItems: "flex-start", marginBottom: 16 }}>
@@ -680,3 +738,64 @@ const inputStyle = { background: C.panelAlt, border: `1px solid ${C.border}`, bo
 const btnPrimary = { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: C.green, color: "#06170F", border: `1px solid ${C.greenDim}`, borderRadius: 8, padding: "10px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", width: "100%" };
 const btnGhost = { display: "flex", alignItems: "center", gap: 6, background: C.panelAlt, color: C.text, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer" };
 const tdStyle = { padding: "10px 14px", whiteSpace: "nowrap", color: C.text };
+
+/* ---------------------------------------------------------------
+   USERS MODAL
+--------------------------------------------------------------- */
+function UsersModal({ onClose }) {
+  const [email, setEmail] = useState("");
+  const [nome, setNome] = useState("");
+  const [senha, setSenha] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState(null);
+
+  async function submit(e) {
+    e.preventDefault();
+    setLoading(true);
+    setMsg(null);
+    let loginEmail = email.trim();
+    const onlyNumbers = loginEmail.replace(/\D/g, "");
+    if (onlyNumbers.length === 11) {
+      loginEmail = `${onlyNumbers}@gestorpulse.com`;
+    }
+
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch("https://tvemtgrdbxsqrocuivgf.supabase.co/functions/v1/create-user", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` },
+        body: JSON.stringify({ email: loginEmail, password: senha, nome })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Erro ao criar usuário");
+      setMsg({ type: "ok", text: "Conta criada! O usuário precisará trocar a senha no 1º acesso." });
+      setEmail(""); setNome(""); setSenha("");
+    } catch (err) {
+      setMsg({ type: "error", text: err.message });
+    }
+    setLoading(false);
+  }
+
+  return (
+    <Modal onClose={onClose} title="Criar Nova Conta">
+      <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <label style={labelStyle}>
+          Nome do Cliente
+          <input type="text" value={nome} onChange={e => setNome(e.target.value)} style={inputStyle} required />
+        </label>
+        <label style={labelStyle}>
+          CPF ou E-mail
+          <input type="text" placeholder="ex: 123.456.789-00" value={email} onChange={e => setEmail(e.target.value)} style={inputStyle} required />
+        </label>
+        <label style={labelStyle}>
+          Senha Temporária
+          <input type="text" value={senha} onChange={e => setSenha(e.target.value)} style={inputStyle} required />
+        </label>
+        {msg && <div style={{ fontSize: 12, padding: 8, borderRadius: 6, background: msg.type === "error" ? `${C.red}15` : `${C.green}15`, color: msg.type === "error" ? C.red : C.green }}>{msg.text}</div>}
+        <button type="submit" style={{ ...btnPrimary, marginTop: 8 }} disabled={loading}>
+          {loading ? "Criando..." : "Criar Usuário"}
+        </button>
+      </form>
+    </Modal>
+  );
+}
