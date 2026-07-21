@@ -31,12 +31,12 @@ export const Route = createFileRoute("/")({
       {
         name: "description",
         content:
-          "Painel de investimentos com visão geral do portfólio, alocação de ativos, evolução patrimonial e histórico de transações.",
+          "Painel",
       },
       { property: "og:title", content: "Painel Invest — Acompanhe seu portfólio" },
       {
         property: "og:description",
-        content: "Dashboard fintech para monitorar seus investimentos em tempo real.",
+        content: "Painel",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
