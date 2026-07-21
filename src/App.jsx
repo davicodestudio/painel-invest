@@ -188,7 +188,7 @@ function MetaBarometro({ meta, gordura, preview }) {
    LOGIN SCREEN
 --------------------------------------------------------------- */
 function LoginScreen() {
-  const [email, setEmail] = useState("");
+  const [identificador, setIdentificador] = useState("");
   const [senha, setSenha] = useState("");
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -197,8 +197,16 @@ function LoginScreen() {
     if (e && e.preventDefault) e.preventDefault();
     setLoading(true);
     setError(null);
-    const { error } = await supabase.auth.signInWithPassword({ email, password: senha });
-    if (error) setError("Email ou senha inválidos.");
+    
+    // Se o usuário digitou um CPF (apenas números), convertemos para um e-mail interno para o Supabase
+    let loginEmail = identificador.trim();
+    const onlyNumbers = loginEmail.replace(/\D/g, "");
+    if (onlyNumbers.length === 11) {
+      loginEmail = `${onlyNumbers}@gestorpulse.com`;
+    }
+
+    const { error } = await supabase.auth.signInWithPassword({ email: loginEmail, password: senha });
+    if (error) setError("Credenciais inválidas. Verifique os dados.");
     setLoading(false);
   }
 
@@ -213,10 +221,10 @@ function LoginScreen() {
         <div style={panelStyle}>
           <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <label style={labelStyle}>
-              E-mail
+              CPF ou E-mail
               <input
-                type="email" placeholder="admin@admin.com"
-                value={email} onChange={e => setEmail(e.target.value)}
+                type="text" placeholder="admin@admin.com ou 000.000.000-00"
+                value={identificador} onChange={e => setIdentificador(e.target.value)}
                 style={{ ...inputStyle, fontFamily: "'JetBrains Mono', monospace" }}
                 required
               />
