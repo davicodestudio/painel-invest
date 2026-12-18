@@ -7,6 +7,20 @@ import {
   LogOut, UserCircle2, Lock, RefreshCw, Users, KeyRound
 } from "lucide-react";
 import { supabase } from "./lib/supabase";
+import type { Session } from "@supabase/supabase-js";
+
+type EntryId = string | number;
+type FinancialEntry = { id: EntryId; date: string; resultado: number | string };
+type Profile = { id: string; role: string; nome: string | null; first_login: boolean };
+type Notice = { type: "ok" | "error"; text: string };
+type ResultStatus = "batida" | "parcial" | "protegida" | "reduzida";
+type ChartPoint = {
+  label: string;
+  capital: number | null;
+  gordura: number | null;
+  capitalProj: number | null;
+  gorduraProj: number | null;
+};
 
 /* ---------------------------------------------------------------
    TOKENS
@@ -33,7 +47,7 @@ const C = {
 /* ---------------------------------------------------------------
    HELPERS
 --------------------------------------------------------------- */
-function parseNumberBR(raw) {
+function parseNumberBR(raw: string | number | null | undefined) {
   if (raw === "" || raw === null || raw === undefined) return NaN;
   let s = String(raw).trim().replace(/^R\$\s*/i, "");
   const neg = s.startsWith("-");
@@ -44,11 +58,11 @@ function parseNumberBR(raw) {
   return neg ? -n : n;
 }
 
-function formatBRL(n) {
+function formatBRL(n: number | null | undefined) {
   return (n ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
-function formatDateBR(iso) {
+function formatDateBR(iso: string) {
   const [y, m, d] = iso.split("-");
   return `${d}/${m}`;
 }
@@ -57,7 +71,7 @@ function todayISO() {
   return new Date().toISOString().slice(0, 10);
 }
 
-function computeHistory(capitalInicial, metaPercent, rawEntries) {
+function computeHistory(capitalInicial: number, metaPercent: number, rawEntries: FinancialEntry[]) {
   const sorted = [...rawEntries].sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;
     return a.id > b.id ? 1 : -1;
@@ -70,7 +84,8 @@ function computeHistory(capitalInicial, metaPercent, rawEntries) {
     const resultado = Number(e.resultado);
     const capitalAntes = capitalBase;
     const gorduraAntes = gordura;
-    let status, excedente = 0, faltaReal = 0, coberto = 0;
+    let status: ResultStatus;
+    let excedente = 0, faltaReal = 0, coberto = 0;
 
     if (resultado >= meta) {
       excedente = resultado - meta;
@@ -104,13 +119,13 @@ function computeHistory(capitalInicial, metaPercent, rawEntries) {
   return { rows, capitalBase, gordura };
 }
 
-function computeProjection(capitalInicio, gorduraInicio, metaPercent, avgResultado, horizonDays) {
+function computeProjection(capitalInicio: number, gorduraInicio: number, metaPercent: number, avgResultado: number, horizonDays: number) {
   let cb = capitalInicio;
   let g = gorduraInicio;
   const steps = [];
   for (let i = 1; i <= horizonDays; i++) {
     const meta = cb * (metaPercent / 100);
-    let status;
+    let status: ResultStatus;
     if (avgResultado >= meta) {
       const excedente = avgResultado - meta;
       cb += meta;
@@ -146,14 +161,14 @@ const STATUS_META = {
 /* ---------------------------------------------------------------
    BARÔMETRO DA META
 --------------------------------------------------------------- */
-function MetaBarometro({ meta, gordura, preview }) {
+function MetaBarometro({ meta, gordura, preview }: { meta: number; gordura: number; preview: number | null }) {
   const hasPreview = preview !== null && !isNaN(preview);
   const val = hasPreview ? preview : 0;
   const topGordura = meta + gordura;
   const scaleMax = Math.max(meta * 1.6, topGordura, val) * 1.1 || 100;
   const scaleMin = Math.min(-meta * 0.5, val * 1.1, 0);
   const range = scaleMax - scaleMin || 1;
-  const pct = (v) => Math.max(0, Math.min(100, ((v - scaleMin) / range) * 100));
+  const pct = (v: number) => Math.max(0, Math.min(100, ((v - scaleMin) / range) * 100));
 
   const zeroPct = pct(0);
   const metaPct = pct(meta);
@@ -190,10 +205,10 @@ function MetaBarometro({ meta, gordura, preview }) {
 function LoginScreen() {
   const [identificador, setIdentificador] = useState("");
   const [senha, setSenha] = useState("");
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  async function submit(e) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     if (e && e.preventDefault) e.preventDefault();
     setLoading(true);
     setError(null);
@@ -252,12 +267,12 @@ function LoginScreen() {
 /* ---------------------------------------------------------------
    FIRST LOGIN SCREEN
 --------------------------------------------------------------- */
-function FirstLoginScreen({ session, profile, onSuccess }) {
+function FirstLoginScreen({ session, profile, onSuccess }: { session: Session; profile: Profile; onSuccess: () => void }) {
   const [senha, setSenha] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
 
-  async function submit(e) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setLoading(true);
     setError(null);
@@ -303,20 +318,20 @@ function FirstLoginScreen({ session, profile, onSuccess }) {
    APP MAIN
 --------------------------------------------------------------- */
 export default function App() {
-  const [session, setSession] = useState(null);
-  const [profile, setProfile] = useState(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   
   const [loading, setLoading] = useState(true);
   const [capitalInicial, setCapitalInicial] = useState(1000);
   const [metaPercent, setMetaPercent] = useState(10);
-  const [entries, setEntries] = useState([]);
+  const [entries, setEntries] = useState<FinancialEntry[]>([]);
   
   const [showConfig, setShowConfig] = useState(false);
   const [showUsersModal, setShowUsersModal] = useState(false);
   const [configDraft, setConfigDraft] = useState({ capitalInicial: "1000", metaPercent: "10" });
   const [formDate, setFormDate] = useState(todayISO());
   const [formResultado, setFormResultado] = useState("");
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   
   const [projWindow, setProjWindow] = useState("5");
@@ -388,7 +403,7 @@ export default function App() {
         fetchData(true);
       })
       .subscribe();
-    return () => supabase.removeChannel(channel);
+    return () => { void supabase.removeChannel(channel); };
   }, [session, fetchData]);
 
   const { rows, capitalBase, gordura } = useMemo(
@@ -423,7 +438,7 @@ export default function App() {
   const projPatrimonio = projFinal ? projFinal.capital + projFinal.gordura : patrimonioTotal;
 
   const chartData = useMemo(() => {
-    const base = [{ label: "Início", capital: capitalInicial, gordura: 0, capitalProj: null, gorduraProj: null }];
+    const base: ChartPoint[] = [{ label: "Início", capital: capitalInicial, gordura: 0, capitalProj: null, gorduraProj: null }];
     rows.forEach((r, idx) => {
       const isLast = idx === rows.length - 1;
       base.push({
@@ -447,7 +462,7 @@ export default function App() {
   const previewNum = parseNumberBR(formResultado);
   const previewValid = !isNaN(previewNum);
 
-  async function handleAddEntry(e) {
+  async function handleAddEntry(e: React.FormEvent<HTMLFormElement>) {
     if (e && e.preventDefault) e.preventDefault();
     if (!isAdmin) return;
     if (!previewValid) {
@@ -464,7 +479,7 @@ export default function App() {
     }
   }
 
-  async function handleDelete(id) {
+  async function handleDelete(id: EntryId) {
     if (!isAdmin) return;
     await supabase.from('financial_entries').delete().eq('id', id);
     fetchData(true);
@@ -605,7 +620,7 @@ export default function App() {
                   <CartesianGrid stroke={C.border} strokeDasharray="3 3" vertical={false} />
                   <XAxis dataKey="label" tick={{ fill: C.muted, fontSize: 11 }} axisLine={{ stroke: C.border }} tickLine={false} />
                   <YAxis tick={{ fill: C.muted, fontSize: 11 }} axisLine={false} tickLine={false} width={70} tickFormatter={(v) => `R$${Math.round(v)}`} />
-                  <Tooltip contentStyle={{ background: C.panelAlt, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }} labelStyle={{ color: C.muted }} formatter={(v, name) => [formatBRL(v), name === "capital" ? "Capital" : "Margem de Performance"]} />
+                  <Tooltip contentStyle={{ background: C.panelAlt, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 12 }} labelStyle={{ color: C.muted }} formatter={(v, name) => [formatBRL(Number(v)), name === "capital" ? "Capital" : "Margem de Performance"]} />
                   <Area type="monotone" dataKey="capital" stackId="1" stroke={C.green} fill="url(#capGrad)" strokeWidth={2} connectNulls={false} />
                   <Area type="monotone" dataKey="gordura" stackId="1" stroke={C.amber} fill="url(#gordGrad)" strokeWidth={2} connectNulls={false} />
                   <Area type="monotone" dataKey="capitalProj" stackId="2" stroke={C.green} fill="transparent" strokeWidth={2} strokeDasharray="4 4" connectNulls />
@@ -705,7 +720,7 @@ export default function App() {
 /* ---------------------------------------------------------------
    SMALL UI PIECES
 --------------------------------------------------------------- */
-function StatCard({ icon, label, value, color, sub }) {
+function StatCard({ icon, label, value, color, sub }: { icon: React.ReactNode; label: string; value: string; color: string; sub?: string }) {
   return (
     <div style={panelStyle}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, color: C.muted, fontSize: 11, marginBottom: 8 }}>{icon} {label}</div>
@@ -714,8 +729,8 @@ function StatCard({ icon, label, value, color, sub }) {
     </div>
   );
 }
-function Dot({ color }) { return <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 8, background: color, marginRight: 5 }} />; }
-function Modal({ title, children, onClose }) {
+function Dot({ color }: { color: string }) { return <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 8, background: color, marginRight: 5 }} />; }
+function Modal({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   return (
     <div style={{ position: "fixed", inset: 0, background: "#000000AA", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, padding: 16 }}>
       <div style={{ ...panelStyle, width: "100%", maxWidth: 360 }}>
@@ -732,24 +747,24 @@ function Modal({ title, children, onClose }) {
 /* ---------------------------------------------------------------
    STYLES
 --------------------------------------------------------------- */
-const panelStyle = { background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 16 };
-const labelStyle = { display: "flex", flexDirection: "column", gap: 6, fontSize: 11, color: C.muted };
-const inputStyle = { background: C.panelAlt, border: `1px solid ${C.border}`, borderRadius: 8, padding: "9px 10px", color: C.text, fontSize: 13, outline: "none" };
-const btnPrimary = { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: C.green, color: "#06170F", border: `1px solid ${C.greenDim}`, borderRadius: 8, padding: "10px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", width: "100%" };
-const btnGhost = { display: "flex", alignItems: "center", gap: 6, background: C.panelAlt, color: C.text, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer" };
-const tdStyle = { padding: "10px 14px", whiteSpace: "nowrap", color: C.text };
+const panelStyle: React.CSSProperties = { background: C.panel, border: `1px solid ${C.border}`, borderRadius: 12, padding: 16 };
+const labelStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 6, fontSize: 11, color: C.muted };
+const inputStyle: React.CSSProperties = { background: C.panelAlt, border: `1px solid ${C.border}`, borderRadius: 8, padding: "9px 10px", color: C.text, fontSize: 13, outline: "none" };
+const btnPrimary: React.CSSProperties = { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, background: C.green, color: "#06170F", border: `1px solid ${C.greenDim}`, borderRadius: 8, padding: "10px 14px", fontSize: 13, fontWeight: 600, cursor: "pointer", width: "100%" };
+const btnGhost: React.CSSProperties = { display: "flex", alignItems: "center", gap: 6, background: C.panelAlt, color: C.text, border: `1px solid ${C.border}`, borderRadius: 8, padding: "8px 12px", fontSize: 12, fontWeight: 500, cursor: "pointer" };
+const tdStyle: React.CSSProperties = { padding: "10px 14px", whiteSpace: "nowrap", color: C.text };
 
 /* ---------------------------------------------------------------
    USERS MODAL
 --------------------------------------------------------------- */
-function UsersModal({ onClose }) {
+function UsersModal({ onClose }: { onClose: () => void }) {
   const [email, setEmail] = useState("");
   const [nome, setNome] = useState("");
   const [senha, setSenha] = useState("");
   const [loading, setLoading] = useState(false);
-  const [msg, setMsg] = useState(null);
+  const [msg, setMsg] = useState<Notice | null>(null);
 
-  async function submit(e) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setLoading(true);
     setMsg(null);
@@ -761,6 +776,7 @@ function UsersModal({ onClose }) {
 
     try {
       const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Sessão expirada. Entre novamente.");
       const res = await fetch("https://tvemtgrdbxsqrocuivgf.supabase.co/functions/v1/create-user", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` },
@@ -771,7 +787,7 @@ function UsersModal({ onClose }) {
       setMsg({ type: "ok", text: "Conta criada! O usuário precisará trocar a senha no 1º acesso." });
       setEmail(""); setNome(""); setSenha("");
     } catch (err) {
-      setMsg({ type: "error", text: err.message });
+      setMsg({ type: "error", text: err instanceof Error ? err.message : "Erro ao criar usuário" });
     }
     setLoading(false);
   }
