@@ -15,7 +15,7 @@ type EntryId = string;
 type FinancialEntry = { id: EntryId; date: string; resultado: number | string };
 type Profile = { id: string; role: string; nome: string | null; first_login: boolean };
 type Notice = { type: "ok" | "error"; text: string };
-type ResultStatus = "batida" | "parcial" | "protegida" | "reduzida";
+type ResultStatus = "batida" | "parcial" | "protegida" | "reduzida" | "corrompida";
 type ChartPoint = {
   label: string;
   capital: number | null;
@@ -51,17 +51,36 @@ const C = {
 --------------------------------------------------------------- */
 function parseNumberBR(raw: string | number | null | undefined) {
   if (raw === "" || raw === null || raw === undefined) return NaN;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
   let s = String(raw).trim().replace(/^R\$\s*/i, "");
   const neg = s.startsWith("-");
   if (neg) s = s.slice(1);
   if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  // Strict on purpose: a corrupted value like "97.�0" must not be
+  // partially parsed as 97. Anything that is not a clean number is NaN
+  // here and the raw string is shown in the UI instead.
+  if (!/^\d+(\.\d+)?$/.test(s)) return NaN;
   const n = parseFloat(s);
-  if (isNaN(n)) return NaN;
+  if (!Number.isFinite(n)) return NaN;
   return neg ? -n : n;
 }
 
+function isValidNumber(n: number | null | undefined): n is number {
+  return typeof n === "number" && Number.isFinite(n);
+}
+
 function formatBRL(n: number | null | undefined) {
-  return (n ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  if (!isValidNumber(n)) return "�";
+  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+// Shows the raw value coming from the database when it cannot be
+// converted to a number, so corrupted records display their corrupted
+// characters instead of NaN.
+function formatBRLRaw(n: number | null | undefined, raw: string | number | null | undefined) {
+  if (isValidNumber(n)) return formatBRL(n);
+  const s = raw === null || raw === undefined ? "" : String(raw).trim();
+  return s !== "" ? s : "�";
 }
 
 function formatDateBR(iso: string) {
@@ -79,17 +98,22 @@ function computeHistory(capitalInicial: number, metaPercent: number, rawEntries:
     return a.id > b.id ? 1 : -1;
   });
   let capitalBase = capitalInicial;
-  let gordura = 0;
+  let gordura = isValidNumber(capitalInicial) && isValidNumber(metaPercent) ? 0 : NaN;
   const rows = [];
   for (const e of sorted) {
     const meta = capitalBase * (metaPercent / 100);
-    const resultado = Number(e.resultado);
+    const resultadoRaw = e.resultado;
+    const resultado = parseNumberBR(e.resultado);
     const capitalAntes = capitalBase;
     const gorduraAntes = gordura;
     let status: ResultStatus;
     let excedente = 0, faltaReal = 0, coberto = 0;
 
-    if (resultado >= meta) {
+    if (!isValidNumber(resultado) || !isValidNumber(meta) || !isValidNumber(capitalBase)) {
+      // Corrupted record (or corrupted config): keep the raw value for
+      // display and do not let NaN contaminate capital/margin.
+      status = "corrompida";
+    } else if (resultado >= meta) {
       excedente = resultado - meta;
       capitalBase += meta;
       gordura += excedente;
@@ -113,9 +137,11 @@ function computeHistory(capitalInicial: number, metaPercent: number, rawEntries:
     }
 
     rows.push({
-      ...e, resultado, meta, capitalAntes, capitalDepois: capitalBase,
+      ...e, resultado, resultadoRaw, meta, capitalAntes, capitalDepois: capitalBase,
       gorduraAntes, gorduraDepois: gordura, status, excedente, faltaReal, coberto,
-      pctVsMeta: meta !== 0 ? ((resultado - meta) / meta) * 100 : 0,
+      pctVsMeta: isValidNumber(resultado) && isValidNumber(meta) && meta !== 0
+        ? ((resultado - meta) / meta) * 100
+        : NaN,
     });
   }
   return { rows, capitalBase, gordura };
@@ -158,12 +184,23 @@ const STATUS_META = {
   parcial: { label: "Retorno Parcial", color: C.blue, dim: C.blueDim },
   protegida: { label: "Protegida pela Margem", color: C.amber, dim: C.amberDim },
   reduzida: { label: "Capital Reduzido", color: C.red, dim: C.redDim },
+  corrompida: { label: "Registro Corrompido", color: C.red, dim: C.redDim },
 };
 
 /* ---------------------------------------------------------------
    BARÔMETRO DA META
 --------------------------------------------------------------- */
 function MetaBarometro({ meta, gordura, preview }: { meta: number; gordura: number; preview: number | null }) {
+  if (!isValidNumber(meta) || !isValidNumber(gordura)) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ fontSize: 10, letterSpacing: 1, color: C.muted, textTransform: "uppercase" }}>
+          Indicador de Meta de Rentabilidade
+        </div>
+        <div style={{ fontSize: 12, color: C.red, fontFamily: "'JetBrains Mono', monospace" }}>meta �</div>
+      </div>
+    );
+  }
   const hasPreview = preview !== null && !isNaN(preview);
   const val = hasPreview ? preview : 0;
   const topGordura = meta + gordura;
@@ -326,6 +363,8 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [capitalInicial, setCapitalInicial] = useState(1000);
   const [metaPercent, setMetaPercent] = useState(10);
+  const [capitalInicialRaw, setCapitalInicialRaw] = useState<string>("1000");
+  const [metaPercentRaw, setMetaPercentRaw] = useState<string>("10");
   const [entries, setEntries] = useState<FinancialEntry[]>([]);
   
   const [showConfig, setShowConfig] = useState(false);
@@ -370,8 +409,10 @@ export default function App() {
       // Config
       const { data: conf } = await supabase.from('config').select('*').eq('id', 1).single();
       if (conf) {
-        setCapitalInicial(Number(conf.capital_inicial));
-        setMetaPercent(Number(conf.meta_percent));
+        setCapitalInicial(parseNumberBR(conf.capital_inicial));
+        setMetaPercent(parseNumberBR(conf.meta_percent));
+        setCapitalInicialRaw(String(conf.capital_inicial));
+        setMetaPercentRaw(String(conf.meta_percent));
         setConfigDraft({ capitalInicial: String(conf.capital_inicial), metaPercent: String(conf.meta_percent) });
       }
       
@@ -422,19 +463,22 @@ export default function App() {
   const diasParciais = rows.filter(r => r.status === "parcial").length;
   const diasProtegidos = rows.filter(r => r.status === "protegida").length;
   const diasReduzidos = rows.filter(r => r.status === "reduzida").length;
+  const diasCorrompidos = rows.filter(r => r.status === "corrompida").length;
 
   const janela = Math.max(1, Math.round(parseNumberBR(projWindow)) || 5);
   const horizonte = Math.max(0, Math.round(parseNumberBR(projHorizon)) || 0);
 
   const avgResultado = useMemo(() => {
     if (rows.length === 0) return 0;
-    const ultimos = rows.slice(-janela);
+    const ultimos = rows.slice(-janela).filter(r => isValidNumber(r.resultado));
+    if (ultimos.length === 0) return NaN;
     const soma = ultimos.reduce((acc, r) => acc + r.resultado, 0);
     return soma / ultimos.length;
   }, [rows, janela]);
 
   const projSteps = useMemo(() => {
     if (horizonte <= 0) return [];
+    if (!isValidNumber(capitalBase) || !isValidNumber(gordura) || !isValidNumber(metaPercent) || !isValidNumber(avgResultado)) return [];
     return computeProjection(capitalBase, gordura, metaPercent, avgResultado, horizonte);
   }, [capitalBase, gordura, metaPercent, avgResultado, horizonte]);
 
@@ -442,15 +486,15 @@ export default function App() {
   const projPatrimonio = projFinal ? projFinal.capital + projFinal.gordura : patrimonioTotal;
 
   const chartData = useMemo(() => {
-    const base: ChartPoint[] = [{ label: "Início", capital: capitalInicial, gordura: 0, capitalProj: null, gorduraProj: null }];
+    const base: ChartPoint[] = [{ label: "Início", capital: isValidNumber(capitalInicial) ? capitalInicial : null, gordura: isValidNumber(capitalInicial) && isValidNumber(metaPercent) ? 0 : null, capitalProj: null, gorduraProj: null }];
     rows.forEach((r, idx) => {
       const isLast = idx === rows.length - 1;
       base.push({
         label: formatDateBR(r.date),
-        capital: r.capitalDepois,
-        gordura: r.gorduraDepois,
-        capitalProj: isLast && projSteps.length ? r.capitalDepois : null,
-        gorduraProj: isLast && projSteps.length ? r.gorduraDepois : null,
+        capital: isValidNumber(r.capitalDepois) ? r.capitalDepois : null,
+        gordura: isValidNumber(r.gorduraDepois) ? r.gorduraDepois : null,
+        capitalProj: isLast && projSteps.length && isValidNumber(r.capitalDepois) ? r.capitalDepois : null,
+        gorduraProj: isLast && projSteps.length && isValidNumber(r.gorduraDepois) ? r.gorduraDepois : null,
       });
     });
     if (rows.length === 0 && projSteps.length) {
@@ -461,7 +505,7 @@ export default function App() {
       base.push({ label: `+${s.i}d`, capital: null, gordura: null, capitalProj: s.capital, gorduraProj: s.gordura });
     });
     return base;
-  }, [rows, capitalInicial, projSteps]);
+  }, [rows, capitalInicial, metaPercent, projSteps]);
 
   const previewNum = parseNumberBR(formResultado);
   const previewValid = !isNaN(previewNum);
@@ -473,7 +517,7 @@ export default function App() {
       setNotice({ type: "error", text: "Informe um resultado válido, ex: 281,00 ou -50,00" });
       return;
     }
-    const { error } = await supabase.from('financial_entries').insert([{ date: formDate, resultado: previewNum }]);
+    const { error } = await supabase.from('financial_entries').insert([{ date: formDate, resultado: String(previewNum) }]);
     if (error) {
       setNotice({ type: "error", text: "Erro ao salvar no banco." });
     } else {
@@ -504,7 +548,7 @@ export default function App() {
     }
 
     setConfigConfirmDrastic(false);
-    await supabase.from('config').update({ capital_inicial: ci, meta_percent: mp }).eq('id', 1);
+    await supabase.from('config').update({ capital_inicial: String(ci), meta_percent: String(mp) }).eq('id', 1);
     setShowConfig(false);
     setNotice({ type: "ok", text: "Configuração atualizada no banco." });
     fetchData(true);
@@ -514,7 +558,7 @@ export default function App() {
     if (!isAdmin) return;
     // Apaga todas as entries
     await supabase.from('financial_entries').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-    await supabase.from('config').update({ capital_inicial: 1000, meta_percent: 10 }).eq('id', 1);
+    await supabase.from('config').update({ capital_inicial: "1000", meta_percent: "10" }).eq('id', 1);
     setConfirmReset(false);
     setNotice({ type: "ok", text: "Painel reiniciado no banco de dados." });
     fetchData(true);
@@ -579,10 +623,10 @@ export default function App() {
 
         {/* STAT CARDS */}
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12, marginBottom: 20 }}>
-          <StatCard icon={<Wallet size={16} />} label="Capital em Gestão" value={formatBRL(capitalBase)} color={C.text} />
-          <StatCard icon={<Target size={16} />} label={`Meta de Rentabilidade (${metaPercent}%)`} value={formatBRL(metaHoje)} color={C.green} />
+          <StatCard icon={<Wallet size={16} />} label="Capital em Gestão" value={formatBRLRaw(capitalBase, capitalInicialRaw)} color={C.text} />
+          <StatCard icon={<Target size={16} />} label={`Meta de Rentabilidade (${isValidNumber(metaPercent) ? `${metaPercent}%` : metaPercentRaw})`} value={formatBRLRaw(metaHoje, metaPercentRaw)} color={C.green} />
           <StatCard icon={<Shield size={16} />} label="Margem Acumulada" value={formatBRL(gordura)} color={C.amber} />
-          <StatCard icon={<TrendingUp size={16} />} label="Patrimônio Total" value={formatBRL(patrimonioTotal)} color={C.text} sub={`${ganhoTotal >= 0 ? "+" : ""}${formatBRL(ganhoTotal)} de retorno`} />
+          <StatCard icon={<TrendingUp size={16} />} label="Patrimônio Total" value={formatBRLRaw(patrimonioTotal, capitalInicialRaw)} color={C.text} sub={isValidNumber(ganhoTotal) ? `${ganhoTotal >= 0 ? "+" : ""}${formatBRL(ganhoTotal)} de retorno` : "� de retorno"} />
         </div>
 
         {/* MAIN GRID */}
@@ -647,6 +691,7 @@ export default function App() {
           <span style={{ color: C.blue }}>{diasParciais} parcial(is)</span>
           <span style={{ color: C.amber }}>{diasProtegidos} protegido(s)</span>
           <span style={{ color: C.red }}>{diasReduzidos} redução(ões)</span>
+          {diasCorrompidos > 0 && <span style={{ color: C.red }}>{diasCorrompidos} corrompido(s)</span>}
         </div>
 
         {/* HISTORY TABLE */}
@@ -666,9 +711,9 @@ export default function App() {
                   return (
                     <tr key={r.id} style={{ borderBottom: `1px solid ${C.border}` }}>
                       <td style={tdStyle}>{formatDateBR(r.date)}</td>
-                      <td style={{ ...tdStyle, fontFamily: "'JetBrains Mono', monospace", color: r.resultado >= 0 ? C.green : C.red }}>{r.resultado >= 0 ? "+" : ""}{formatBRL(r.resultado)}</td>
+                      <td style={{ ...tdStyle, fontFamily: "'JetBrains Mono', monospace", color: isValidNumber(r.resultado) && r.resultado >= 0 ? C.green : C.red }}>{isValidNumber(r.resultado) ? `${r.resultado >= 0 ? "+" : ""}${formatBRL(r.resultado)}` : String(r.resultadoRaw ?? "�")}</td>
                       <td style={{ ...tdStyle, fontFamily: "'JetBrains Mono', monospace", color: C.muted }}>{formatBRL(r.meta)}</td>
-                      <td style={{ ...tdStyle, fontFamily: "'JetBrains Mono', monospace", color: r.pctVsMeta >= 0 ? C.green : C.red }}>{r.pctVsMeta >= 0 ? "+" : ""}{r.pctVsMeta.toFixed(1)}%</td>
+                      <td style={{ ...tdStyle, fontFamily: "'JetBrains Mono', monospace", color: isValidNumber(r.pctVsMeta) && r.pctVsMeta >= 0 ? C.green : C.red }}>{isValidNumber(r.pctVsMeta) ? `${r.pctVsMeta >= 0 ? "+" : ""}${r.pctVsMeta.toFixed(1)}%` : "�%"}</td>
                       <td style={tdStyle}><span style={{ fontSize: 11, padding: "3px 8px", borderRadius: 20, background: `${st.color}18`, color: st.color, border: `1px solid ${st.dim}` }}>{st.label}</span></td>
                       <td style={{ ...tdStyle, fontFamily: "'JetBrains Mono', monospace" }}>{formatBRL(r.capitalDepois)}</td>
                       <td style={{ ...tdStyle, fontFamily: "'JetBrains Mono', monospace", color: C.amber }}>{formatBRL(r.gorduraDepois)}</td>
