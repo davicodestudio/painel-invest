@@ -16,22 +16,22 @@ export type Database = {
     Tables: {
       config: {
         Row: {
-          capital_inicial: number
+          capital_inicial: string
           id: number
-          meta_percent: number
+          meta_percent: string
           updated_at: string
         }
         ComputedFields: never
         Insert: {
-          capital_inicial?: number
+          capital_inicial?: string
           id?: number
-          meta_percent?: number
+          meta_percent?: string
           updated_at?: string
         }
         Update: {
-          capital_inicial?: number
+          capital_inicial?: string
           id?: number
-          meta_percent?: number
+          meta_percent?: string
           updated_at?: string
         }
         Relationships: []
@@ -41,20 +41,20 @@ export type Database = {
           created_at: string
           date: string
           id: string
-          resultado: number
+          resultado: string
         }
         ComputedFields: never
         Insert: {
           created_at?: string
           date: string
           id?: string
-          resultado: number
+          resultado: string
         }
         Update: {
           created_at?: string
           date?: string
           id?: string
-          resultado?: number
+          resultado?: string
         }
         Relationships: []
       }
