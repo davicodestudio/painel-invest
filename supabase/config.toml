@@ -1,4 +1,4 @@
-project_id = "tvemtgrdbxsqrocuivgf"
+project_id = "maqqgyuxydldwtlynmuy"
 [functions.create-user]
 enabled = true
 verify_jwt = false
