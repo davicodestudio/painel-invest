@@ -6,10 +6,12 @@ import {
   TrendingUp, Shield, Target, Settings2, Plus, Trash2, Wallet, X, RotateCcw, AlertTriangle, Sparkles,
   LogOut, UserCircle2, Lock, RefreshCw, Users, KeyRound
 } from "lucide-react";
-import { supabase } from "./lib/supabase";
+import { useServerFn } from "@tanstack/react-start";
+import { supabase } from "@/integrations/supabase/client";
+import { createClientUser } from "@/lib/users.functions";
 import type { Session } from "@supabase/supabase-js";
 
-type EntryId = string | number;
+type EntryId = string;
 type FinancialEntry = { id: EntryId; date: string; resultado: number | string };
 type Profile = { id: string; role: string; nome: string | null; first_login: boolean };
 type Notice = { type: "ok" | "error"; text: string };
@@ -361,7 +363,9 @@ export default function App() {
     try {
       // Profile
       const { data: prof } = await supabase.from('profiles').select('*').eq('id', session.user.id).single();
-      if (prof) setProfile(prof);
+      const { data: roles } = await supabase.from('user_roles').select('role').eq('user_id', session.user.id);
+      const role = roles?.some(r => r.role === "admin") ? "admin" : "user";
+      setProfile(prof ? { ...prof, role } : null);
       
       // Config
       const { data: conf } = await supabase.from('config').select('*').eq('id', 1).single();
@@ -763,6 +767,7 @@ function UsersModal({ onClose }: { onClose: () => void }) {
   const [senha, setSenha] = useState("");
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<Notice | null>(null);
+  const createUser = useServerFn(createClientUser);
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -775,15 +780,10 @@ function UsersModal({ onClose }: { onClose: () => void }) {
     }
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error("Sessão expirada. Entre novamente.");
-      const res = await fetch("https://tvemtgrdbxsqrocuivgf.supabase.co/functions/v1/create-user", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session.access_token}` },
-        body: JSON.stringify({ email: loginEmail, password: senha, nome })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Erro ao criar usuário");
+      if (senha.length < 6) throw new Error("A senha temporária deve ter no mínimo 6 caracteres.");
+      if (!/^\S+@\S+\.\S+$/.test(loginEmail)) throw new Error("Informe um CPF com 11 dígitos ou um e-mail válido.");
+      const result = await createUser({ data: { email: loginEmail, password: senha, nome } });
+      if (!result.ok) throw new Error(result.error);
       setMsg({ type: "ok", text: "Conta criada! O usuário precisará trocar a senha no 1º acesso." });
       setEmail(""); setNome(""); setSenha("");
     } catch (err) {
